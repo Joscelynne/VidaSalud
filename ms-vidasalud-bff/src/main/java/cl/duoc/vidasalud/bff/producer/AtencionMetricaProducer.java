@@ -24,10 +24,16 @@ public class AtencionMetricaProducer {
     private final KafkaProperties properties;
 
     public CompletableFuture<SendResult<String, Object>> publishAtencionMetrica(AtencionMetricaEvent event) {
+        return publishAtencionMetrica(event, null);
+    }
+
+    public CompletableFuture<SendResult<String, Object>> publishAtencionMetrica(AtencionMetricaEvent event, String customPartitionKey) {
         String topic = properties.getTopics().getAtencionesStream();
-        String partitionKey = (event.getSpecialty() != null && !event.getSpecialty().isBlank())
-                ? event.getSpecialty()
-                : event.getEventId();
+        String partitionKey = (customPartitionKey != null && !customPartitionKey.isBlank())
+                ? customPartitionKey.trim()
+                : (event.getSpecialty() != null && !event.getSpecialty().isBlank())
+                        ? event.getSpecialty()
+                        : event.getEventId();
 
         log.info("[KAFKA-PRODUCER] Publicando AtencionMetricaEvent hacia tópico [{}], key [{}], eventId [{}], estado [{}]",
                 topic, partitionKey, event.getEventId(), event.getStatus());

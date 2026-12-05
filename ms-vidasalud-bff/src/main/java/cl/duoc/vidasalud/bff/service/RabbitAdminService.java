@@ -30,6 +30,7 @@ public class RabbitAdminService {
 
     private static final String AMQ_RESERVED_PREFIX = "amq.";
     private static final Pattern VALID_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]+$");
+    private static final Pattern VALID_ROUTING_KEY_PATTERN = Pattern.compile("^[a-zA-Z0-9._#*:-]*$");
 
     private final AmqpAdmin amqpAdmin;
     private final RabbitTemplate rabbitTemplate;
@@ -164,15 +165,15 @@ public class RabbitAdminService {
      * @param exchangeName Nombre del exchange a eliminar
      * @throws AmqpValidationException si el exchange está protegido o el nombre es inválido
      */
-    public void deleteExchange(String exchangeName) {
+    public boolean deleteExchange(String exchangeName) {
         validateResourceName(exchangeName, "exchange");
-        
+
         String trimmedName = exchangeName.trim();
         validateNotReservedPrefix(trimmedName);
         validateNotProtectedExchange(trimmedName, "eliminar");
 
         log.warn("Eliminando exchange administrativamente: [{}]", trimmedName);
-        amqpAdmin.deleteExchange(trimmedName);
+        return amqpAdmin.deleteExchange(trimmedName);
     }
 
     /**
@@ -267,20 +268,24 @@ public class RabbitAdminService {
     public void deleteBinding(CreateBindingRequest request) {
         String destination = request.getDestination().trim();
         String exchange = request.getExchange().trim();
-        String routingKey = request.getRoutingKey();
-        
+        String routingKey = request.getRoutingKey() != null ? request.getRoutingKey().trim() : "";
+
         validateResourceName(destination, "destino");
         validateResourceName(exchange, "exchange");
-        validateResourceName(routingKey, "routing key");
+        validateRoutingKey(routingKey);
+
+        if (topologyConfig.isProtectedQueue(destination) && topologyConfig.isProtectedExchange(exchange)) {
+            throw AmqpValidationException.protectedResource(exchange + " -> " + destination, "eliminar binding");
+        }
 
         Binding binding = new Binding(
                 destination,
                 parseDestinationType(request.getDestinationType()),
                 exchange,
-                routingKey.trim(),
+                routingKey,
                 request.getArguments() != null ? request.getArguments() : new HashMap<>()
         );
-        
+
         log.warn("Eliminando binding: destino [{}] -> exchange [{}] con routingKey [{}]",
                 binding.getDestination(), binding.getExchange(), binding.getRoutingKey());
         amqpAdmin.removeBinding(binding);
@@ -323,6 +328,13 @@ public class RabbitAdminService {
         String trimmed = name.trim();
         if (!VALID_NAME_PATTERN.matcher(trimmed).matches()) {
             throw AmqpValidationException.invalidCharacters(trimmed, resourceType);
+        }
+    }
+
+    private void validateRoutingKey(String routingKey) {
+        if (routingKey == null) return;
+        if (!VALID_ROUTING_KEY_PATTERN.matcher(routingKey).matches()) {
+            throw AmqpValidationException.invalidCharacters(routingKey, "routing key");
         }
     }
 

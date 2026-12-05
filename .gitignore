@@ -9,6 +9,21 @@
 .env
 .env.*
 !.env.example
+.aws-resources.env
+aws-credentials*
+
+# Terraform estado y binarios locales
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+
+# Builds locales frontend
+frontend/dist/
+
+# Archivos temporales de respaldo CLI
+arquitectura-backup/
 
 # Archivos del sistema operativo
 .DS_Store

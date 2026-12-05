@@ -32,8 +32,6 @@ export function extractUserProfileFromJwt(token: string): UserProfile | null {
   let roles: UserRole[] = [];
   if (Array.isArray(claims.roles) && claims.roles.length > 0) {
     roles = claims.roles as UserRole[];
-  } else {
-    roles = ['Paciente'];
   }
 
   const scopes = claims.scp ? claims.scp.split(' ') : [];

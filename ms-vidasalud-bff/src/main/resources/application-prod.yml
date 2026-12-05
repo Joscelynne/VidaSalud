@@ -1,0 +1,12 @@
+spring:
+  sql:
+    init:
+      mode: never
+
+logging:
+  level:
+    root: INFO
+    cl.duoc.vidasalud.bff: INFO
+    org.springframework.security: WARN
+    org.springframework.security.oauth2: WARN
+    org.springframework.amqp: WARN

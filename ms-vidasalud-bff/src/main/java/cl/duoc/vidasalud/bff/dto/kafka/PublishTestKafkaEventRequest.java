@@ -1,5 +1,6 @@
 package cl.duoc.vidasalud.bff.dto.kafka;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -12,30 +13,23 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class PublishTestKafkaEventRequest {
 
-    /**
-     * Tipo de evento a simular: "ATENCIONES" o "TELEMETRIA".
-     */
     @NotBlank(message = "El tipo de evento (eventType) es obligatorio: 'ATENCIONES' o 'TELEMETRIA'")
     private String eventType;
 
-    /**
-     * Clave opcional de particionado. Si es nula, se genera automáticamente.
-     */
     private String partitionKey;
 
-    /**
-     * Campos opcionales para personalizar el evento de atenciones.
-     */
     private String specialty;
     private String status;
+
+    @Min(value = 1, message = "durationMinutes debe ser mayor o igual a 1")
     private Integer durationMinutes;
 
-    /**
-     * Campos opcionales para personalizar el evento de telemetría.
-     */
     private String sourceComponent;
     private String operationType;
+
+    @Min(value = 0, message = "executionTimeMs no puede ser negativo")
     private Long executionTimeMs;
+
     private Integer statusCode;
     private String severity;
 }

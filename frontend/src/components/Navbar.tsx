@@ -15,15 +15,17 @@ export const Navbar: React.FC = () => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
   const [polling, setPolling] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
   const bellRef = useRef<HTMLDivElement>(null);
   const intervalRef = useRef<number | null>(null);
 
   const fetchNotifications = useCallback(async () => {
     try {
+      setNotifError(null);
       const data = await notificationService.getNotifications();
       setNotifications(data);
     } catch {
-      // silencioso: no mostramos error en la navbar
+      setNotifError('No se pudieron cargar las notificaciones.');
     }
   }, []);
 
@@ -50,13 +52,23 @@ export const Navbar: React.FC = () => {
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleMarkAsRead = async (id: string) => {
-    await notificationService.markAsRead(id);
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    try {
+      setNotifError(null);
+      await notificationService.markAsRead(id);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    } catch {
+      setNotifError('No se pudo marcar la notificación como leída.');
+    }
   };
 
   const handleMarkAllAsRead = async () => {
-    await notificationService.markAllAsRead();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      setNotifError(null);
+      await notificationService.markAllAsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    } catch {
+      setNotifError('No se pudieron marcar todas como leídas.');
+    }
   };
 
   const handleManualRefresh = async () => {
@@ -130,6 +142,11 @@ export const Navbar: React.FC = () => {
               </div>
 
               {/* List */}
+              {notifError && (
+                <div className="px-4 py-2 bg-rose-500/10 text-rose-300 text-[11px] border-b border-rose-500/20">
+                  {notifError}
+                </div>
+              )}
               <ul className="max-h-72 overflow-y-auto divide-y divide-slate-800/60">
                 {notifications.length === 0 ? (
                   <li className="p-6 text-center text-xs text-slate-500">Sin notificaciones</li>

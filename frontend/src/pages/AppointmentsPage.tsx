@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { appointmentService } from '../services/appointment.service';
-import api from '../services/api';
 import type { Appointment } from '../types/appointment.types';
 import { useAuth } from '../hooks/useAuth';
 import {
@@ -25,7 +24,7 @@ const SPECIALTIES = [
   'Pediatría',
   'Psiquiatría',
   'Traumatología',
-  'Urología',
+  'Kinesiología',
 ];
 
 interface CreateForm {
@@ -92,8 +91,7 @@ export const AppointmentsPage: React.FC = () => {
     setConfirmingId(id);
     setFeedback(null);
     try {
-      const response = await api.post<Appointment>(`/api/appointments/${id}/confirm`);
-      const updatedAppointment = response.data;
+      const updatedAppointment = await appointmentService.confirmAppointment(id);
 
       setAppointments((prev) =>
         prev.map((apt) =>
@@ -301,7 +299,10 @@ export const AppointmentsPage: React.FC = () => {
                       <td className="p-4">{apt.doctorName}</td>
                       <td className="p-4 text-emerald-400 font-medium">{apt.specialty}</td>
                       <td className="p-4 text-xs font-mono">{new Date(apt.dateTime).toLocaleString('es-CL')}</td>
-                      <td className="p-4 text-xs">{apt.roomNumber}</td>
+                      <td className="p-4 text-xs">
+                        <div>{apt.roomNumber}</div>
+                        {apt.notes && <div className="text-[11px] text-slate-500 truncate max-w-[160px]">{apt.notes}</div>}
+                      </td>
                       <td className="p-4 text-right">
                         <span
                           className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
@@ -309,6 +310,8 @@ export const AppointmentsPage: React.FC = () => {
                               ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                               : apt.status === 'PENDING'
                               ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                              : apt.status === 'CANCELLED'
+                              ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                               : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
                           }`}
                         >

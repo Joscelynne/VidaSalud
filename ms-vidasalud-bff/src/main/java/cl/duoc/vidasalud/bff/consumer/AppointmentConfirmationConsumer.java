@@ -2,11 +2,12 @@ package cl.duoc.vidasalud.bff.consumer;
 
 import cl.duoc.vidasalud.bff.config.RabbitMQProperties;
 import cl.duoc.vidasalud.bff.event.AppointmentConfirmedEvent;
+import cl.duoc.vidasalud.bff.service.DlqAuditService;
 import com.rabbitmq.client.Channel;
 import lombok.extern.slf4j.Slf4j;
-import lombok.RequiredArgsConstructor;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.support.AmqpHeaders;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
@@ -20,10 +21,20 @@ import java.io.IOException;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class AppointmentConfirmationConsumer {
 
     private final RabbitMQProperties rabbitMQ;
+    private final DlqAuditService dlqAuditService;
+
+    public AppointmentConfirmationConsumer(RabbitMQProperties rabbitMQ) {
+        this(rabbitMQ, null);
+    }
+
+    @Autowired
+    public AppointmentConfirmationConsumer(RabbitMQProperties rabbitMQ, DlqAuditService dlqAuditService) {
+        this.rabbitMQ = rabbitMQ;
+        this.dlqAuditService = dlqAuditService;
+    }
 
     @RabbitListener(
             queues = "${vidasalud.rabbitmq.queues.appointment-confirmation}",
@@ -40,7 +51,6 @@ public class AppointmentConfirmationConsumer {
             validateEvent(event);
             processEvent(event);
 
-            // Confirmación manual exitosa
             channel.basicAck(deliveryTag, false);
             log.info("ACK manual confirmado para cita confirmada [{}] con deliveryTag [{}]",
                     event.getAppointmentId(), deliveryTag);
@@ -48,6 +58,16 @@ public class AppointmentConfirmationConsumer {
         } catch (IllegalArgumentException ex) {
             log.error("Validación fallida en cita confirmada. Ejecutando basicNack (requeue=false) hacia DLQ: {}",
                     ex.getMessage());
+            if (dlqAuditService != null) {
+                dlqAuditService.recordDeadLetter(
+                        rabbitMQ.getQueues().getAppointmentConfirmation(),
+                        rabbitMQ.getQueues().getAppointmentConfirmationDlq(),
+                        rabbitMQ.getRoutingKeys() != null ? rabbitMQ.getRoutingKeys().getAppointmentConfirmationDlq() : "citas.confirmacion.dlq.rk",
+                        event != null ? event.getEventId() : null,
+                        event,
+                        ex.getMessage()
+                );
+            }
             channel.basicNack(deliveryTag, false, false);
 
         } catch (RuntimeException ex) {
@@ -65,7 +85,6 @@ public class AppointmentConfirmationConsumer {
             throw new IllegalArgumentException("El appointmentId no puede estar vacío");
         }
 
-        // Simulación controlada para pruebas DLQ
         if (event.getAppointmentId().startsWith("FAIL-") ||
                 (event.getNotes() != null && event.getNotes().contains("SIMULATE_FAIL"))) {
             throw new IllegalArgumentException("Fallo simulado para comprobación controlada de Dead Letter Queue");

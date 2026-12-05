@@ -1,4 +1,5 @@
 import React, { createContext, useEffect, useState, useCallback } from 'react';
+import { InteractionRequiredAuthError } from '@azure/msal-browser';
 import { useMsal, useIsAuthenticated } from '@azure/msal-react';
 import type { AuthContextType, UserProfile, UserRole } from '../types/auth.types';
 import { loginRequest, tokenRequest } from '../auth/authConfig';
@@ -26,7 +27,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...tokenRequest,
         account: activeAccount,
       });
-      
+
       const token = response.accessToken;
       setAccessToken(token);
 
@@ -35,12 +36,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(profile);
         setRoles(profile.roles);
       } else {
+        const claimRoles = Array.isArray(activeAccount.idTokenClaims?.roles)
+          ? (activeAccount.idTokenClaims.roles as UserRole[])
+          : [];
         const fallbackProfile: UserProfile = {
           oid: activeAccount.homeAccountId || activeAccount.localAccountId,
           name: activeAccount.name || 'Usuario Autenticado',
           preferredUsername: activeAccount.username,
           email: activeAccount.username,
-          roles: (activeAccount.idTokenClaims?.roles as UserRole[]) || ['Paciente'],
+          roles: claimRoles,
           scopes: response.scopes || [],
         };
         setUser(fallbackProfile);
@@ -50,30 +54,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return token;
     } catch (error) {
       console.warn('[AuthContext] Falló acquireTokenSilent:', error);
+      if (error instanceof InteractionRequiredAuthError) {
+        await instance.acquireTokenRedirect({ ...tokenRequest, account: activeAccount });
+      }
       return null;
     }
   }, [instance, accounts]);
 
   useEffect(() => {
+    let cancelled = false;
     const initializeAuth = async () => {
       if (inProgress !== 'none') return;
 
-      if (msalIsAuthenticated && (accounts.length > 0)) {
+      if (msalIsAuthenticated && accounts.length > 0) {
         const activeAccount = instance.getActiveAccount() || accounts[0];
         if (!instance.getActiveAccount()) {
           instance.setActiveAccount(activeAccount);
         }
 
         await acquireToken();
-      } else {
+      } else if (!cancelled) {
         setUser(null);
         setAccessToken(null);
         setRoles([]);
       }
-      setIsLoading(false);
+      if (!cancelled) {
+        setIsLoading(false);
+      }
     };
 
     initializeAuth();
+    return () => {
+      cancelled = true;
+    };
   }, [msalIsAuthenticated, accounts, inProgress, instance, acquireToken]);
 
   const login = async (): Promise<void> => {
@@ -89,7 +102,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async (): Promise<void> => {
     try {
       setIsLoading(true);
+      const activeAccount = instance.getActiveAccount() || accounts[0];
       await instance.logoutRedirect({
+        account: activeAccount,
         postLogoutRedirectUri: window.location.origin,
       });
     } catch (error) {

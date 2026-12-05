@@ -53,6 +53,17 @@ export interface QueueStatsResponse {
   details: string;
 }
 
+export interface DlqEventItem {
+  id: string;
+  queueName: string;
+  dlqName: string;
+  routingKey?: string;
+  eventId?: string;
+  payload?: string;
+  reason: string;
+  createdAt?: string;
+}
+
 /** ErrorResponse structure returned by GlobalExceptionHandler */
 export interface AmqpErrorResponse {
   timestamp: string;
@@ -160,6 +171,13 @@ export const amqpService = {
 
   testPublish: async (req: TestPublishRequest): Promise<AmqpOperationResponse> => {
     const response = await api.post<AmqpOperationResponse>(`${BASE}/test-publish`, req);
+    return response.data;
+  },
+
+  // ── DLQ Audit Events ───────────────────────────────────────────────────────
+
+  getDlqEvents: async (): Promise<DlqEventItem[]> => {
+    const response = await api.get<DlqEventItem[]>(`${BASE}/dlq-events`);
     return response.data;
   },
 };

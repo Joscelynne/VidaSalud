@@ -31,8 +31,9 @@ public class CreateBindingRequest {
     @Pattern(regexp = "^[a-zA-Z0-9._-]+$", message = "El exchange contiene caracteres no permitidos")
     private String exchange;
 
-    @NotBlank(message = "La routing key es obligatoria")
-    private String routingKey;
+    @Pattern(regexp = "^[a-zA-Z0-9._#*:-]*$", message = "La routing key contiene caracteres no permitidos")
+    @Builder.Default
+    private String routingKey = "";
 
     private Map<String, Object> arguments;
 }

@@ -10,6 +10,8 @@ export const RecepcionistaDashboard: React.FC = () => {
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+
   const fetchAppointments = () => {
     setLoading(true);
     setErrorStatus(null);
@@ -30,11 +32,12 @@ export const RecepcionistaDashboard: React.FC = () => {
   }, []);
 
   const handleConfirm = async (id: string) => {
+    setConfirmError(null);
     try {
       await appointmentService.confirmAppointment(id);
       fetchAppointments();
-    } catch {
-      // Re-read the server state; a failed request must never look like a confirmation.
+    } catch (err: any) {
+      setConfirmError(err.response?.data?.message || 'No se pudo confirmar la atención.');
       fetchAppointments();
     }
   };
@@ -80,6 +83,12 @@ export const RecepcionistaDashboard: React.FC = () => {
         </div>
       )}
 
+      {confirmError && (
+        <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg px-4 py-2 text-xs text-rose-300">
+          {confirmError}
+        </div>
+      )}
+
       {!errorStatus && (
         <div className="bg-slate-800/40 border border-slate-700/60 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-700/60 bg-slate-900/40 flex items-center justify-between">
@@ -95,9 +104,15 @@ export const RecepcionistaDashboard: React.FC = () => {
               <div key={apt.id} className="p-4 flex items-center justify-between hover:bg-slate-800/30 transition-colors">
                 <div className="flex items-center gap-4">
                   <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${
-                    apt.status === 'CONFIRMED' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+                    apt.status === 'CONFIRMED'
+                      ? 'bg-emerald-500/20 text-emerald-400'
+                      : apt.status === 'COMPLETED'
+                      ? 'bg-blue-500/20 text-blue-400'
+                      : apt.status === 'CANCELLED'
+                      ? 'bg-rose-500/20 text-rose-400'
+                      : 'bg-amber-500/20 text-amber-400'
                   }`}>
-                    {apt.status === 'CONFIRMED' ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5" />}
+                    {apt.status === 'CONFIRMED' || apt.status === 'COMPLETED' ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5" />}
                   </div>
                   <div>
                     <h4 className="font-semibold text-white text-base">{apt.patientName}</h4>
@@ -109,7 +124,13 @@ export const RecepcionistaDashboard: React.FC = () => {
 
                 <div className="flex items-center gap-3">
                   <span className={`px-2.5 py-1 rounded-full text-xs font-mono font-semibold ${
-                    apt.status === 'CONFIRMED' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                    apt.status === 'CONFIRMED'
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                      : apt.status === 'COMPLETED'
+                      ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                      : apt.status === 'CANCELLED'
+                      ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                      : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                   }`}>
                     {apt.status}
                   </span>

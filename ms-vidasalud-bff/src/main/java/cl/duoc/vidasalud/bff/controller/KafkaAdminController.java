@@ -67,6 +67,18 @@ public class KafkaAdminController {
         return ResponseEntity.ok(kafkaAdminService.listConsumerGroups());
     }
 
+    @PostMapping("/consumer-groups/{groupId}/pause")
+    public ResponseEntity<KafkaOperationResponse> pauseConsumerGroup(@PathVariable String groupId) {
+        log.warn("[KAFKA-ADMIN-CTRL] Deteniendo consumidores del grupo [{}]", groupId);
+        return ResponseEntity.ok(kafkaAdminService.stopConsumerGroup(groupId));
+    }
+
+    @PostMapping("/consumer-groups/{groupId}/resume")
+    public ResponseEntity<KafkaOperationResponse> resumeConsumerGroup(@PathVariable String groupId) {
+        log.info("[KAFKA-ADMIN-CTRL] Reanudando consumidores del grupo [{}]", groupId);
+        return ResponseEntity.ok(kafkaAdminService.startConsumerGroup(groupId));
+    }
+
     @PostMapping("/consumer-groups/{groupId}/offsets/reset")
     public ResponseEntity<KafkaOperationResponse> resetConsumerGroupOffsets(
             @PathVariable String groupId,

@@ -15,6 +15,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.stream.Collectors;
@@ -35,28 +36,33 @@ public class GlobalExceptionHandler {
 
         log.warn("Error de validación en [{}]: {}", request.getRequestURI(), validationErrors);
 
-        String errorCode = null;
-        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
-            String field = fieldError.getField();
-            Object rejectedValue = fieldError.getRejectedValue();
-            String code = fieldError.getCode();
+        String uri = request.getRequestURI() != null ? request.getRequestURI() : "";
+        boolean isAmqpRoute = uri.startsWith("/api/admin/amqp");
+        String errorCode = isAmqpRoute ? null : "VALIDATION_ERROR";
 
-            boolean isEmpty = rejectedValue == null || (rejectedValue instanceof String str && str.isBlank());
-            if ("name".equals(field) || "queueName".equals(field) || "exchangeName".equals(field)
-                    || "destination".equals(field) || "exchange".equals(field)) {
-                if (isEmpty || "NotBlank".equals(code) || "NotEmpty".equals(code) || "NotNull".equals(code)) {
-                    errorCode = "AMQP_EMPTY_NAME";
+        if (isAmqpRoute) {
+            for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+                String field = fieldError.getField();
+                Object rejectedValue = fieldError.getRejectedValue();
+                String code = fieldError.getCode();
+
+                boolean isEmpty = rejectedValue == null || (rejectedValue instanceof String str && str.isBlank());
+                if ("name".equals(field) || "queueName".equals(field) || "exchangeName".equals(field)
+                        || "destination".equals(field) || "exchange".equals(field)) {
+                    if (isEmpty || "NotBlank".equals(code) || "NotEmpty".equals(code) || "NotNull".equals(code)) {
+                        errorCode = "AMQP_EMPTY_NAME";
+                        break;
+                    } else if ("Pattern".equals(code)) {
+                        errorCode = "AMQP_INVALID_CHARACTERS";
+                        break;
+                    }
+                } else if ("type".equals(field) && "Pattern".equals(code)) {
+                    errorCode = "AMQP_UNSUPPORTED_EXCHANGE_TYPE";
                     break;
-                } else if ("Pattern".equals(code)) {
-                    errorCode = "AMQP_INVALID_CHARACTERS";
+                } else if ("destinationType".equals(field)) {
+                    errorCode = "AMQP_INVALID_DESTINATION_TYPE";
                     break;
                 }
-            } else if ("type".equals(field) && "Pattern".equals(code)) {
-                errorCode = "AMQP_UNSUPPORTED_EXCHANGE_TYPE";
-                break;
-            } else if ("destinationType".equals(field)) {
-                errorCode = "AMQP_INVALID_DESTINATION_TYPE";
-                break;
             }
         }
 
@@ -70,6 +76,26 @@ public class GlobalExceptionHandler {
                 .build();
 
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> handleResponseStatus(ResponseStatusException ex, HttpServletRequest request) {
+        int statusCode = ex.getStatusCode().value();
+        HttpStatus resolved = HttpStatus.resolve(statusCode);
+        String errorText = resolved != null ? resolved.getReasonPhrase() : ex.getStatusCode().toString();
+        String message = ex.getReason() != null ? ex.getReason() : errorText;
+
+        log.warn("Error HTTP [{}] en [{}]: {}", statusCode, request.getRequestURI(), message);
+
+        ErrorResponse response = ErrorResponse.builder()
+                .timestamp(Instant.now().toString())
+                .status(statusCode)
+                .error(errorText)
+                .message(message)
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(ex.getStatusCode()).body(response);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

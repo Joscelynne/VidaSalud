@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
 import { kafkaService } from '../services/kafka.service';
 import type {
   KafkaTopicSummary,
+  KafkaTopicDetail,
   KafkaConsumerGroup,
   CreateKafkaTopicRequest,
 } from '../types/kafka.types';
@@ -37,8 +39,25 @@ export const KafkaAdminPage: React.FC = () => {
   // Test event states
   const [simEventType, setSimEventType] = useState<'ATENCIONES' | 'TELEMETRIA'>('ATENCIONES');
   const [simSpecialty, setSimSpecialty] = useState('Cardiología');
+  const [simPartitionKey, setSimPartitionKey] = useState('');
   const [simLatency, setSimLatency] = useState(150);
+  const [simSeverity, setSimSeverity] = useState<'INFO' | 'WARN' | 'CRITICAL'>('INFO');
   const [offsetResetStrategy, setOffsetResetStrategy] = useState<'EARLIEST' | 'LATEST'>('EARLIEST');
+  const [selectedTopicDetail, setSelectedTopicDetail] = useState<KafkaTopicDetail | null>(null);
+  const [editRetentionMs, setEditRetentionMs] = useState<string>('');
+
+  const kafkaUiUrl =
+    typeof window !== 'undefined' && window.location.hostname === 'localhost'
+      ? 'http://localhost:8090'
+      : `${window.location.origin}/kafka-ui/`;
+
+  const extractKafkaError = (err: unknown, fallback: string) => {
+    if (axios.isAxiosError(err)) {
+      const data = err.response?.data as { message?: string; error?: string } | undefined;
+      return data?.message || data?.error || err.message || fallback;
+    }
+    return err instanceof Error ? err.message : fallback;
+  };
 
   const loadData = useCallback(async () => {
     try {
@@ -50,8 +69,7 @@ export const KafkaAdminPage: React.FC = () => {
       setConsumerGroups(groupsData);
       setError(null);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al consultar clúster Kafka';
-      setError(message);
+      setError(extractKafkaError(err, 'Error al consultar clúster Kafka'));
     } finally {
       setLoading(false);
     }
@@ -86,8 +104,7 @@ export const KafkaAdminPage: React.FC = () => {
       setNewTopicName('');
       fetchData();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al crear tópico';
-      setError(message);
+      setError(extractKafkaError(err, 'Error al crear tópico'));
     }
   };
 
@@ -101,8 +118,7 @@ export const KafkaAdminPage: React.FC = () => {
       setSuccessMsg(res.message);
       fetchData();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al eliminar tópico';
-      setError(message);
+      setError(extractKafkaError(err, 'Error al eliminar tópico'));
     }
   };
 
@@ -123,26 +139,72 @@ export const KafkaAdminPage: React.FC = () => {
       setSuccessMsg(response.message);
       await fetchData();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'No se pudieron reiniciar los offsets';
-      setError(message);
+      setError(extractKafkaError(err, 'No se pudieron reiniciar los offsets'));
+    }
+  };
+
+  const handleInspectTopic = async (topicName: string) => {
+    setError(null);
+    try {
+      const detail = await kafkaService.getTopicDetail(topicName);
+      setSelectedTopicDetail(detail);
+      setEditRetentionMs(detail.configuration['retention.ms'] || '604800000');
+    } catch (err: unknown) {
+      setError(extractKafkaError(err, 'No se pudo consultar el detalle del tópico'));
+    }
+  };
+
+  const handleAlterRetention = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTopicDetail || !editRetentionMs.trim()) return;
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await kafkaService.alterTopicConfig(selectedTopicDetail.name, {
+        configs: { 'retention.ms': editRetentionMs.trim() },
+      });
+      setSuccessMsg(res.message);
+      await handleInspectTopic(selectedTopicDetail.name);
+      await fetchData();
+    } catch (err: unknown) {
+      setError(extractKafkaError(err, 'No se pudo actualizar la configuración del tópico'));
+    }
+  };
+
+  const handleToggleConsumerGroup = async (groupId: string, action: 'pause' | 'resume') => {
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = action === 'pause'
+        ? await kafkaService.pauseConsumerGroup(groupId)
+        : await kafkaService.resumeConsumerGroup(groupId);
+      setSuccessMsg(res.message);
+      setTimeout(() => {
+        void fetchData();
+      }, 600);
+    } catch (err: unknown) {
+      setError(extractKafkaError(err, `No se pudo ${action === 'pause' ? 'detener' : 'reanudar'} el grupo`));
     }
   };
 
   const handlePublishTestEvent = async () => {
     setError(null);
     setSuccessMsg(null);
+    const safeLatency = Math.max(0, Number.isFinite(simLatency) ? simLatency : 0);
     try {
       const res = await kafkaService.publishTestEvent({
         eventType: simEventType,
+        partitionKey: simPartitionKey.trim() || undefined,
         specialty: simSpecialty,
-        executionTimeMs: simLatency,
-        severity: simLatency > 2000 ? 'WARN' : 'INFO',
+        executionTimeMs: safeLatency,
+        severity: safeLatency > 2000 && simSeverity === 'INFO' ? 'WARN' : simSeverity,
       });
       setSuccessMsg(res.message);
-      fetchData();
+      setTimeout(() => {
+        void fetchData();
+      }, 600);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al publicar evento de prueba';
-      setError(message);
+      setError(extractKafkaError(err, 'Error al publicar evento de prueba'));
     }
   };
 
@@ -166,13 +228,13 @@ export const KafkaAdminPage: React.FC = () => {
 
         <div className="flex items-center gap-3">
           <a
-            href="http://localhost:8090"
+            href={kafkaUiUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-xl transition shadow-sm"
           >
             <ExternalLink className="w-4 h-4" />
-            Abrir Kafka UI (Puerto 8090)
+            Abrir Kafka UI
           </a>
           <button
             onClick={fetchData}
@@ -277,7 +339,14 @@ export const KafkaAdminPage: React.FC = () => {
                     <td className="px-5 py-3.5 text-center font-mono text-emerald-400">{t.replicationFactor}</td>
                     <td className="px-5 py-3.5 text-xs font-mono text-slate-400">{t.retentionMs || 'default'}</td>
                     <td className="px-5 py-3.5 text-xs text-slate-400">{t.cleanupPolicy || 'delete'}</td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-5 py-3.5 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleInspectTopic(t.name)}
+                        className="text-sky-400 hover:text-sky-300 text-xs font-medium inline-flex items-center gap-1"
+                      >
+                        Detalle / Config
+                      </button>
                       {t.isProtected ? (
                         <span className="text-xs px-2 py-1 bg-slate-800 text-slate-400 rounded-md">Protegido</span>
                       ) : (
@@ -296,6 +365,53 @@ export const KafkaAdminPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {selectedTopicDetail && (
+          <div className="p-5 border-t border-slate-800 bg-slate-950/60 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  Detalle de Particiones e ISR: <span className="font-mono text-sky-400">{selectedTopicDetail.name}</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Particiones: {selectedTopicDetail.partitionsCount} | Factor Réplica: {selectedTopicDetail.replicationFactor} | min.insync.replicas: {selectedTopicDetail.configuration['min.insync.replicas'] || 'default'}
+                </p>
+              </div>
+              <form onSubmit={handleAlterRetention} className="flex items-center gap-2">
+                <label className="text-xs text-slate-400">retention.ms:</label>
+                <input
+                  type="text"
+                  value={editRetentionMs}
+                  onChange={(e) => setEditRetentionMs(e.target.value)}
+                  className="w-32 px-2.5 py-1 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg"
+                >
+                  Guardar Config
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTopicDetail(null)}
+                  className="px-2 py-1 text-xs text-slate-400 hover:text-white"
+                >
+                  Cerrar
+                </button>
+              </form>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {selectedTopicDetail.partitions.map((p) => (
+                <div key={p.partitionId} className="p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs space-y-1">
+                  <div className="font-mono font-bold text-sky-400">Partición #{p.partitionId}</div>
+                  <div className="text-slate-300">Líder: Broker {p.leaderNodeId ?? 'N/A'}</div>
+                  <div className="text-slate-400 font-mono">Réplicas: [{p.replicaNodeIds.join(', ')}]</div>
+                  <div className="text-emerald-400 font-mono">ISR: [{p.inSyncReplicaNodeIds.join(', ')}]</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Creación y Simulación en 2 Columnas */}
@@ -380,7 +496,7 @@ export const KafkaAdminPage: React.FC = () => {
                   className={`py-2 px-3 text-xs font-semibold rounded-xl border transition ${
                     simEventType === 'ATENCIONES'
                       ? 'bg-sky-600 text-white border-sky-500'
-                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-750'
+                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
                   }`}
                 >
                   Atención Médica (vidasalud.atenciones.stream)
@@ -391,7 +507,7 @@ export const KafkaAdminPage: React.FC = () => {
                   className={`py-2 px-3 text-xs font-semibold rounded-xl border transition ${
                     simEventType === 'TELEMETRIA'
                       ? 'bg-sky-600 text-white border-sky-500'
-                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-750'
+                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
                   }`}
                 >
                   Telemetría (vidasalud.telemetria.stream)
@@ -399,9 +515,20 @@ export const KafkaAdminPage: React.FC = () => {
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">Partition Key opcional (determina la partición)</label>
+              <input
+                type="text"
+                value={simPartitionKey}
+                onChange={(e) => setSimPartitionKey(e.target.value)}
+                placeholder="Vacío = especialidad o sourceComponent"
+                className="w-full px-3.5 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-sky-500"
+              />
+            </div>
+
             {simEventType === 'ATENCIONES' ? (
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Especialidad (Clave de partición)</label>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Especialidad (Clave por defecto)</label>
                 <select
                   value={simSpecialty}
                   onChange={(e) => setSimSpecialty(e.target.value)}
@@ -415,17 +542,32 @@ export const KafkaAdminPage: React.FC = () => {
                 </select>
               </div>
             ) : (
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Latencia Simulada (ms)</label>
-                <input
-                  type="number"
-                  value={simLatency}
-                  onChange={(e) => setSimLatency(Number(e.target.value))}
-                  placeholder="ej: 120"
-                  className="w-full px-3.5 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
-                <span className="text-xs text-slate-500 mt-1 block">
-                  Valores &gt; 2000 ms gatillan una alerta operacional en el consumidor.
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Latencia Simulada (ms)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={simLatency}
+                    onChange={(e) => setSimLatency(Math.max(0, Number(e.target.value)))}
+                    placeholder="ej: 120"
+                    className="w-full px-3.5 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Severidad</label>
+                  <select
+                    value={simSeverity}
+                    onChange={(e) => setSimSeverity(e.target.value as 'INFO' | 'WARN' | 'CRITICAL')}
+                    className="w-full px-3.5 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm"
+                  >
+                    <option value="INFO">INFO</option>
+                    <option value="WARN">WARN</option>
+                    <option value="CRITICAL">CRITICAL (dispara alerta)</option>
+                  </select>
+                </div>
+                <span className="text-xs text-slate-500 sm:col-span-2 block">
+                  Valores &gt; 2000 ms o severidad CRITICAL gatillan una alerta operacional en el consumidor.
                 </span>
               </div>
             )}
@@ -478,13 +620,29 @@ export const KafkaAdminPage: React.FC = () => {
                     <h4 className="font-bold text-white text-sm">{group.groupId}</h4>
                     <span className="text-xs text-slate-400">Estado: {group.state} | Miembros: {group.membersCount}</span>
                   </div>
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleConsumerGroup(group.groupId, 'pause')}
+                      disabled={loading || group.state.toUpperCase() === 'EMPTY'}
+                      className="px-2.5 py-1 rounded-lg border border-slate-700 text-slate-300 text-xs font-medium hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Pausar Grupo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleConsumerGroup(group.groupId, 'resume')}
+                      disabled={loading || group.state.toUpperCase() === 'STABLE'}
+                      className="px-2.5 py-1 rounded-lg border border-emerald-500/30 text-emerald-300 text-xs font-medium hover:bg-emerald-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Reanudar Grupo
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleResetGroupOffsets(group.groupId)}
                       disabled={loading || !['EMPTY', 'DEAD'].includes(group.state.toUpperCase())}
-                      title={['EMPTY', 'DEAD'].includes(group.state.toUpperCase()) ? 'Reiniciar offsets del grupo detenido' : 'Detén todos los consumidores de este grupo antes de reiniciar offsets'}
-                      className="px-3 py-1.5 rounded-lg border border-amber-500/30 text-amber-300 text-xs font-medium hover:bg-amber-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                      title={['EMPTY', 'DEAD'].includes(group.state.toUpperCase()) ? 'Reiniciar offsets del grupo detenido' : 'Pausa el grupo antes de reiniciar offsets'}
+                      className="px-3 py-1 rounded-lg border border-amber-500/30 text-amber-300 text-xs font-medium hover:bg-amber-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Reiniciar offsets
                     </button>

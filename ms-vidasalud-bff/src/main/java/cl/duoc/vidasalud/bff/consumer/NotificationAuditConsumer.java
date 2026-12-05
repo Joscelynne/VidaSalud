@@ -2,17 +2,17 @@ package cl.duoc.vidasalud.bff.consumer;
 
 import cl.duoc.vidasalud.bff.config.RabbitMQProperties;
 import cl.duoc.vidasalud.bff.event.NotificationAuditEvent;
+import cl.duoc.vidasalud.bff.service.DlqAuditService;
+import cl.duoc.vidasalud.bff.service.NotificationService;
 import com.rabbitmq.client.Channel;
 import lombok.extern.slf4j.Slf4j;
-import lombok.RequiredArgsConstructor;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.support.AmqpHeaders;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-
-import cl.duoc.vidasalud.bff.service.NotificationService;
 
 /**
  * Consumidor para eventos de auditoría y notificaciones en 'notificaciones.auditoria.queue'.
@@ -26,15 +26,23 @@ public class NotificationAuditConsumer {
 
     private final RabbitMQProperties rabbitMQ;
     private final NotificationService notificationService;
+    private final DlqAuditService dlqAuditService;
 
     public NotificationAuditConsumer(RabbitMQProperties rabbitMQ) {
-        this(rabbitMQ, null);
+        this(rabbitMQ, null, null);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public NotificationAuditConsumer(RabbitMQProperties rabbitMQ, NotificationService notificationService) {
+        this(rabbitMQ, notificationService, null);
+    }
+
+    @Autowired
+    public NotificationAuditConsumer(RabbitMQProperties rabbitMQ,
+                                     NotificationService notificationService,
+                                     DlqAuditService dlqAuditService) {
         this.rabbitMQ = rabbitMQ;
         this.notificationService = notificationService;
+        this.dlqAuditService = dlqAuditService;
     }
 
     @RabbitListener(
@@ -52,7 +60,6 @@ public class NotificationAuditConsumer {
             validateEvent(event);
             processEvent(event);
 
-            // Confirmación manual exitosa
             channel.basicAck(deliveryTag, false);
             log.info("ACK manual confirmado para auditoría [{}] con deliveryTag [{}]",
                     event.getEventId(), deliveryTag);
@@ -60,11 +67,31 @@ public class NotificationAuditConsumer {
         } catch (IllegalArgumentException ex) {
             log.error("Validación fallida en auditoría. Ejecutando basicNack (requeue=false) hacia DLQ: {}",
                     ex.getMessage());
+            if (dlqAuditService != null) {
+                dlqAuditService.recordDeadLetter(
+                        rabbitMQ.getQueues().getNotificationAudit(),
+                        rabbitMQ.getQueues().getNotificationAuditDlq(),
+                        rabbitMQ.getRoutingKeys() != null ? rabbitMQ.getRoutingKeys().getNotificationAuditDlq() : "notificaciones.auditoria.dlq.rk",
+                        event != null ? event.getEventId() : null,
+                        event,
+                        ex.getMessage()
+                );
+            }
             channel.basicNack(deliveryTag, false, false);
 
         } catch (RuntimeException ex) {
-            log.warn("Fallo recuperable al procesar auditoría; se aplicarán reintentos: {}",
+            log.warn("Fallo recuperable al procesar auditoría; se aplicarán reintentos hacia DLQ: {}",
                     ex.getMessage(), ex);
+            if (dlqAuditService != null) {
+                dlqAuditService.recordDeadLetter(
+                        rabbitMQ.getQueues().getNotificationAudit(),
+                        rabbitMQ.getQueues().getNotificationAuditDlq(),
+                        rabbitMQ.getRoutingKeys() != null ? rabbitMQ.getRoutingKeys().getNotificationAuditDlq() : "notificaciones.auditoria.dlq.rk",
+                        event != null ? event.getEventId() : null,
+                        event,
+                        "Error recuperable: " + ex.getMessage()
+                );
+            }
             throw ex;
         }
     }
@@ -77,7 +104,6 @@ public class NotificationAuditConsumer {
             throw new IllegalArgumentException("La acción de auditoría no puede estar vacía");
         }
 
-        // Simulación controlada para pruebas DLQ
         if ("SIMULATE_FAIL".equalsIgnoreCase(event.getAction()) ||
                 (event.getDetails() != null && event.getDetails().contains("SIMULATE_FAIL"))) {
             throw new IllegalArgumentException("Fallo simulado para comprobación controlada de Dead Letter Queue");

@@ -100,10 +100,10 @@ export const Sidebar: React.FC = () => {
         </nav>
       </div>
 
-      <div className="p-3 bg-slate-850 rounded-xl border border-slate-800 text-xs text-slate-400 space-y-1">
-        <p className="font-semibold text-slate-300">Duoc UC - DSY1107</p>
-        <p>Evaluación Parcial N°1</p>
-        <p className="text-[10px] text-slate-500">MSAL + Spring Boot BFF</p>
+      <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 text-xs text-slate-400 space-y-1">
+        <p className="font-semibold text-slate-300">Duoc UC - Cloud Native</p>
+        <p>Evaluación Final Transversal</p>
+        <p className="text-[10px] text-slate-500">Entra ID + BFF + AMQP + Kafka</p>
       </div>
     </aside>
   );

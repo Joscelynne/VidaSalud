@@ -33,6 +33,7 @@ public class KafkaTopicConfig {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "vidasalud.kafka.enabled", havingValue = "true", matchIfMissing = true)
     public AdminClient kafkaNativeAdminClient(KafkaProperties properties) {
         Map<String, Object> configs = new HashMap<>();
         configs.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, properties.getBootstrapServers());

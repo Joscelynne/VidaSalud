@@ -90,7 +90,7 @@ management:
         include: health,info,metrics
   endpoint:
     health:
-      show-details: always
+      show-details: ${MANAGEMENT_HEALTH_SHOW_DETAILS:when-authorized}
 
 logging:
   level:
@@ -115,7 +115,7 @@ vidasalud:
     routing-keys:
       appointment-create: citas.crear
       appointment-confirm: citas.confirmar
-      notification-audit: vidasalud.notificacion.*
+      notification-audit: vidasalud.notificacion.#
       notification-audit-default: vidasalud.notificacion.audit
       appointment-creation-dlq: citas.agendamiento.dlq.rk
       appointment-confirmation-dlq: citas.confirmacion.dlq.rk

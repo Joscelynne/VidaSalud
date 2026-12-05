@@ -48,7 +48,7 @@ public class VidaSaludTopologyConfig {
     public static class RoutingKeys {
         private String appointmentCreate = "citas.crear";
         private String appointmentConfirm = "citas.confirmar";
-        private String notificationAudit = "vidasalud.notificacion.*";
+        private String notificationAudit = "vidasalud.notificacion.#";
         private String notificationAuditDefault = "vidasalud.notificacion.audit";
         private String appointmentCreationDlq = "citas.agendamiento.dlq.rk";
         private String appointmentConfirmationDlq = "citas.confirmacion.dlq.rk";

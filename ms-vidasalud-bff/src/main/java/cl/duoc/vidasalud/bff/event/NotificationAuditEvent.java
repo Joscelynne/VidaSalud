@@ -33,6 +33,8 @@ public class NotificationAuditEvent implements Serializable {
     /** Accepts the historical producer field while keeping {@code user} as the canonical JSON name. */
     @JsonAlias("userId")
     private String user;
+    private String patientSub;
+    private String appointmentId;
     private String status;
     private String traceId;
     private String details;

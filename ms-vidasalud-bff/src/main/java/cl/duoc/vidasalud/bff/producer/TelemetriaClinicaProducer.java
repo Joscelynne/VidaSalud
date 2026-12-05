@@ -24,10 +24,16 @@ public class TelemetriaClinicaProducer {
     private final KafkaProperties properties;
 
     public CompletableFuture<SendResult<String, Object>> publishTelemetria(TelemetriaClinicaEvent event) {
+        return publishTelemetria(event, null);
+    }
+
+    public CompletableFuture<SendResult<String, Object>> publishTelemetria(TelemetriaClinicaEvent event, String customPartitionKey) {
         String topic = properties.getTopics().getTelemetriaStream();
-        String partitionKey = (event.getSourceComponent() != null && !event.getSourceComponent().isBlank())
-                ? event.getSourceComponent()
-                : "vidasalud-bff";
+        String partitionKey = (customPartitionKey != null && !customPartitionKey.isBlank())
+                ? customPartitionKey.trim()
+                : (event.getSourceComponent() != null && !event.getSourceComponent().isBlank())
+                        ? event.getSourceComponent()
+                        : "vidasalud-bff";
 
         log.info("[KAFKA-PRODUCER] Publicando TelemetriaClinicaEvent hacia tópico [{}], key [{}], telemetryId [{}], operación [{}], latencia [{} ms]",
                 topic, partitionKey, event.getTelemetryId(), event.getOperationType(), event.getExecutionTimeMs());

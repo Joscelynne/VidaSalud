@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   amqpService,
   extractAmqpError,
+  type CreateBindingRequest,
+  type CreateExchangeRequest,
   type CreateQueueRequest,
+  type DlqEventItem,
   type QueueStatsResponse,
   type AmqpOperationResponse,
 } from '../services/amqp.service';
@@ -23,13 +26,16 @@ import {
   Loader2,
   Flame,
   Sliders,
+  ExternalLink,
+  GitBranch,
+  Send,
 } from 'lucide-react';
 
 // Colas protegidas de la topología esencial de VidaSalud
 const PROTECTED_QUEUES = [
   { name: 'citas.agendamiento.queue', type: 'Principal', rk: 'citas.crear' },
   { name: 'citas.confirmacion.queue', type: 'Principal', rk: 'citas.confirmar' },
-  { name: 'notificaciones.auditoria.queue', type: 'Principal', rk: 'vidasalud.notificacion.*' },
+  { name: 'notificaciones.auditoria.queue', type: 'Principal', rk: 'vidasalud.notificacion.#' },
   { name: 'citas.agendamiento.dlq', type: 'Dead Letter', rk: 'citas.agendamiento.dlq.rk' },
   { name: 'citas.confirmacion.dlq', type: 'Dead Letter', rk: 'citas.confirmacion.dlq.rk' },
   { name: 'notificaciones.auditoria.dlq', type: 'Dead Letter', rk: 'notificaciones.auditoria.dlq.rk' },
@@ -61,6 +67,45 @@ export const RabbitMQAdminPage: React.FC = () => {
 
   // ─── Purge Queue State ──────────────────────────────────────────────────────
   const [isPurging, setIsPurging] = useState<boolean>(false);
+
+  // ─── Exchanges, Bindings, Test Publish & DLQ Log State ──────────────────────
+  const [exchangeForm, setExchangeForm] = useState<CreateExchangeRequest>({
+    name: '',
+    type: 'direct',
+    durable: true,
+    autoDelete: false,
+  });
+  const [deleteExchangeName, setDeleteExchangeName] = useState<string>('');
+  const [isManagingExchange, setIsManagingExchange] = useState<boolean>(false);
+
+  const [bindingForm, setBindingForm] = useState<CreateBindingRequest>({
+    exchange: '',
+    destination: '',
+    destinationType: 'QUEUE',
+    routingKey: '',
+  });
+  const [isManagingBinding, setIsManagingBinding] = useState<boolean>(false);
+
+  const [publishExchange, setPublishExchange] = useState<string>('vidasalud.topic.exchange');
+  const [publishRoutingKey, setPublishRoutingKey] = useState<string>('vidasalud.notificacion.demo');
+  const [publishPayloadJson, setPublishPayloadJson] = useState<string>(
+    JSON.stringify(
+      {
+        eventId: 'evt-demo-001',
+        action: 'NOTIFICATION_DEMO',
+        resource: 'RabbitMQAdminPage',
+        user: 'Admin VidaSalud',
+        status: 'SUCCESS',
+        details: 'Prueba controlada desde panel administrativo AMQP',
+      },
+      null,
+      2
+    )
+  );
+  const [isPublishing, setIsPublishing] = useState<boolean>(false);
+
+  const [dlqEvents, setDlqEvents] = useState<DlqEventItem[]>([]);
+  const [loadingDlq, setLoadingDlq] = useState<boolean>(false);
 
   // ─── Confirmation Modal State ───────────────────────────────────────────────
   const [confirmModal, setConfirmModal] = useState<{
@@ -112,13 +157,23 @@ export const RabbitMQAdminPage: React.FC = () => {
           title: 'Rechazo del Broker',
           hint: 'RabbitMQ rechazó la declaración del recurso por violar directivas internas de configuración.',
         };
+      case 'AMQP_UNSUPPORTED_EXCHANGE_TYPE':
+        return {
+          title: 'Tipo de Exchange no Soportado',
+          hint: 'Los tipos válidos son direct, topic y fanout.',
+        };
+      case 'AMQP_INVALID_DESTINATION_TYPE':
+        return {
+          title: 'Tipo de Destino Inválido',
+          hint: 'El destino del binding debe ser QUEUE o EXCHANGE.',
+        };
       default:
         return null;
     }
   };
 
   // ─── 1. Consultar Estadísticas de Cola ───────────────────────────────────────
-  const handleQueryQueue = async (targetQueueName?: string) => {
+  const handleQueryQueue = async (targetQueueName?: string, preserveFeedback = false) => {
     const queueToQuery = (targetQueueName ?? queryName).trim();
     if (!queueToQuery) {
       setLastOperation({
@@ -132,24 +187,28 @@ export const RabbitMQAdminPage: React.FC = () => {
     }
 
     setIsQuerying(true);
-    setLastOperation(null);
+    if (!preserveFeedback) {
+      setLastOperation(null);
+    }
 
     try {
       const stats = await amqpService.getQueueStats(queueToQuery);
       setQueriedStats(stats);
       setQueryName(queueToQuery);
-      setLastOperation({
-        type: 'success',
-        title: 'Consulta Exitosa',
-        message: `Estadísticas obtenidas para la cola '${stats.name}'.`,
-        timestamp: new Date().toISOString(),
-        data: {
-          exists: stats.exists,
-          messageCount: stats.messageCount,
-          consumerCount: stats.consumerCount,
-          apiSource: stats.apiSource,
-        },
-      });
+      if (!preserveFeedback) {
+        setLastOperation({
+          type: 'success',
+          title: 'Consulta Exitosa',
+          message: `Estadísticas obtenidas para la cola '${stats.name}'.`,
+          timestamp: new Date().toISOString(),
+          data: {
+            exists: stats.exists,
+            messageCount: stats.messageCount,
+            consumerCount: stats.consumerCount,
+            apiSource: stats.apiSource,
+          },
+        });
+      }
     } catch (err: unknown) {
       setQueriedStats(null);
       const parsed = extractAmqpError(err);
@@ -262,7 +321,7 @@ export const RabbitMQAdminPage: React.FC = () => {
         maxLength: undefined,
       });
       setQueryName(trimmedName);
-      handleQueryQueue(trimmedName);
+      await handleQueryQueue(trimmedName, true);
     } catch (err: unknown) {
       const parsed = extractAmqpError(err);
       setLastOperation({
@@ -362,7 +421,7 @@ export const RabbitMQAdminPage: React.FC = () => {
       });
       // Actualizar estadísticas si es la cola actual
       if (queriedStats?.name === name) {
-        handleQueryQueue(name);
+        await handleQueryQueue(name, true);
       }
     } catch (err: unknown) {
       const parsed = extractAmqpError(err);
@@ -379,7 +438,209 @@ export const RabbitMQAdminPage: React.FC = () => {
     }
   };
 
-  const isAnyActionInProgress = isQuerying || isCreating || isDeleting || isPurging;
+  const fetchDlqEvents = async () => {
+    setLoadingDlq(true);
+    try {
+      const items = await amqpService.getDlqEvents();
+      setDlqEvents(items);
+    } catch {
+      // Mantiene vista limpia si aún no hay eventos
+    } finally {
+      setLoadingDlq(false);
+    }
+  };
+
+  const handleCreateExchange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsManagingExchange(true);
+    setLastOperation(null);
+    try {
+      const res = await amqpService.createExchange({
+        ...exchangeForm,
+        name: exchangeForm.name.trim(),
+      });
+      setLastOperation({
+        type: 'success',
+        title: 'Exchange Declarado',
+        message: res.message,
+        timestamp: res.timestamp,
+        data: res.data,
+      });
+      setExchangeForm({ name: '', type: 'direct', durable: true, autoDelete: false });
+    } catch (err: unknown) {
+      const parsed = extractAmqpError(err);
+      setLastOperation({
+        type: 'error',
+        title: 'Error al Declarar Exchange',
+        message: parsed.message,
+        errorCode: parsed.errorCode,
+        status: parsed.status,
+      });
+    } finally {
+      setIsManagingExchange(false);
+    }
+  };
+
+  const handleDeleteExchange = async () => {
+    const trimmed = deleteExchangeName.trim();
+    if (!trimmed) return;
+    setIsManagingExchange(true);
+    setLastOperation(null);
+    try {
+      const res = await amqpService.deleteExchange(trimmed);
+      setLastOperation({
+        type: 'success',
+        title: 'Exchange Eliminado',
+        message: res.message,
+        timestamp: res.timestamp,
+        data: res.data,
+      });
+      setDeleteExchangeName('');
+    } catch (err: unknown) {
+      const parsed = extractAmqpError(err);
+      setLastOperation({
+        type: 'error',
+        title: 'Error al Eliminar Exchange',
+        message: parsed.message,
+        errorCode: parsed.errorCode,
+        status: parsed.status,
+      });
+    } finally {
+      setIsManagingExchange(false);
+    }
+  };
+
+  const handleCreateBinding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsManagingBinding(true);
+    setLastOperation(null);
+    try {
+      const res = await amqpService.createBinding({
+        ...bindingForm,
+        exchange: bindingForm.exchange.trim(),
+        destination: bindingForm.destination.trim(),
+        routingKey: bindingForm.routingKey.trim(),
+      });
+      setLastOperation({
+        type: 'success',
+        title: 'Binding Creado',
+        message: res.message,
+        timestamp: res.timestamp,
+        data: res.data,
+      });
+    } catch (err: unknown) {
+      const parsed = extractAmqpError(err);
+      setLastOperation({
+        type: 'error',
+        title: 'Error al Crear Binding',
+        message: parsed.message,
+        errorCode: parsed.errorCode,
+        status: parsed.status,
+      });
+    } finally {
+      setIsManagingBinding(false);
+    }
+  };
+
+  const handleDeleteBinding = async () => {
+    setIsManagingBinding(true);
+    setLastOperation(null);
+    try {
+      const res = await amqpService.deleteBinding({
+        ...bindingForm,
+        exchange: bindingForm.exchange.trim(),
+        destination: bindingForm.destination.trim(),
+        routingKey: bindingForm.routingKey.trim(),
+      });
+      setLastOperation({
+        type: 'success',
+        title: 'Binding Eliminado',
+        message: res.message,
+        timestamp: res.timestamp,
+        data: res.data,
+      });
+    } catch (err: unknown) {
+      const parsed = extractAmqpError(err);
+      setLastOperation({
+        type: 'error',
+        title: 'Error al Eliminar Binding',
+        message: parsed.message,
+        errorCode: parsed.errorCode,
+        status: parsed.status,
+      });
+    } finally {
+      setIsManagingBinding(false);
+    }
+  };
+
+  const handleTestPublish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsPublishing(true);
+    setLastOperation(null);
+    try {
+      const parsedPayload = JSON.parse(publishPayloadJson);
+      const res = await amqpService.testPublish({
+        exchange: publishExchange.trim(),
+        routingKey: publishRoutingKey.trim(),
+        payload: parsedPayload,
+      });
+      setLastOperation({
+        type: 'success',
+        title: 'Mensaje Publicado en RabbitMQ',
+        message: res.message,
+        timestamp: res.timestamp,
+        data: res.data,
+      });
+      setTimeout(() => {
+        void fetchDlqEvents();
+        if (queriedStats?.name) void handleQueryQueue(queriedStats.name, true);
+      }, 1200);
+    } catch (err: unknown) {
+      const parsed = extractAmqpError(err);
+      setLastOperation({
+        type: 'error',
+        title: 'Error en Publicación de Prueba',
+        message: parsed.message,
+        errorCode: parsed.errorCode,
+        status: parsed.status,
+      });
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const loadDlqSimulationPreset = () => {
+    setPublishExchange('vidasalud.topic.exchange');
+    setPublishRoutingKey('vidasalud.notificacion.dlqtest');
+    setPublishPayloadJson(
+      JSON.stringify(
+        {
+          eventId: `evt-dlq-${Date.now().toString().slice(-4)}`,
+          action: 'SIMULATE_FAIL',
+          resource: 'RabbitMQAdminPage',
+          user: 'Demo EFT',
+          status: 'FAILED',
+          details: 'SIMULATE_FAIL: Prueba controlada de enrutamiento hacia Dead Letter Queue',
+        },
+        null,
+        2
+      )
+    );
+  };
+
+  const isAnyActionInProgress =
+    isQuerying || isCreating || isDeleting || isPurging || isManagingExchange || isManagingBinding || isPublishing;
+
+  const rabbitUiUrl =
+    typeof window !== 'undefined' && window.location.hostname === 'localhost'
+      ? 'http://localhost:15672'
+      : `${window.location.origin}/rabbitmq/`;
+
+  useEffect(() => {
+    void handleQueryQueue('citas.agendamiento.queue');
+    void fetchDlqEvents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -394,6 +655,15 @@ export const RabbitMQAdminPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <a
+            href={rabbitUiUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold rounded-lg transition shadow-sm"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Abrir RabbitMQ UI
+          </a>
           <span className="px-3 py-1 bg-purple-500/10 text-purple-400 border border-purple-500/20 text-xs font-semibold rounded-full flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse"></span>
             Rol: Admin
@@ -415,8 +685,8 @@ export const RabbitMQAdminPage: React.FC = () => {
               Arquitectura de la API Administrativa BFF (Spring AMQP)
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              El BFF expone operaciones directas sobre RabbitMQ mediante la interfaz oficial <code className="text-emerald-400 font-mono">RabbitAdmin</code>.
-              Las rutas disponibles son puntuales por cola (<code className="text-slate-200 font-mono">POST /queues</code>, <code className="text-slate-200 font-mono">GET /queues/{'{name}'}</code>, <code className="text-slate-200 font-mono">DELETE /queues/{'{name}'}</code>, <code className="text-slate-200 font-mono">POST /queues/{'{name}'}/purge</code>).
+              El BFF expone operaciones directas sobre RabbitMQ mediante la interfaz oficial <code className="text-emerald-400 font-mono">RabbitAdmin</code>:
+              gestión de colas (<code className="text-slate-200 font-mono">/queues</code>), exchanges (<code className="text-slate-200 font-mono">/exchanges</code>), bindings (<code className="text-slate-200 font-mono">/bindings</code>), publicación de pruebas y auditoría DLQ (<code className="text-slate-200 font-mono">/dlq-events</code>).
             </p>
             <div className="pt-2 text-[11px] text-amber-300/90 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
@@ -937,6 +1207,211 @@ export const RabbitMQAdminPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* ─── Exchanges y Bindings (Pauta EFT) ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <Layers className="w-5 h-5 text-orange-400" /> Administración de Exchanges
+          </h3>
+          <form onSubmit={handleCreateExchange} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                placeholder="ej. vidasalud.demo.exchange"
+                value={exchangeForm.name}
+                onChange={(e) => setExchangeForm((p) => ({ ...p, name: e.target.value }))}
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+              />
+              <select
+                value={exchangeForm.type}
+                onChange={(e) => setExchangeForm((p) => ({ ...p, type: e.target.value as 'direct' | 'topic' | 'fanout' }))}
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white"
+              >
+                <option value="direct">direct</option>
+                <option value="topic">topic</option>
+                <option value="fanout">fanout</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-300 flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={exchangeForm.durable}
+                  onChange={(e) => setExchangeForm((p) => ({ ...p, durable: e.target.checked }))}
+                />
+                Durable
+              </label>
+              <button
+                type="submit"
+                disabled={isAnyActionInProgress || !exchangeForm.name.trim()}
+                className="px-4 py-1.5 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg"
+              >
+                Crear Exchange
+              </button>
+            </div>
+          </form>
+
+          <div className="pt-3 border-t border-slate-800 flex gap-2">
+            <input
+              type="text"
+              placeholder="Exchange a eliminar..."
+              value={deleteExchangeName}
+              onChange={(e) => setDeleteExchangeName(e.target.value)}
+              className="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+            />
+            <button
+              type="button"
+              onClick={handleDeleteExchange}
+              disabled={isAnyActionInProgress || !deleteExchangeName.trim()}
+              className="px-4 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Eliminar Exchange
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <GitBranch className="w-5 h-5 text-cyan-400" /> Administración de Bindings
+          </h3>
+          <form onSubmit={handleCreateBinding} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                placeholder="Exchange origen"
+                value={bindingForm.exchange}
+                onChange={(e) => setBindingForm((p) => ({ ...p, exchange: e.target.value }))}
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+              />
+              <input
+                type="text"
+                placeholder="Cola o exchange destino"
+                value={bindingForm.destination}
+                onChange={(e) => setBindingForm((p) => ({ ...p, destination: e.target.value }))}
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                placeholder="Routing key (ej. demo.# o vacío)"
+                value={bindingForm.routingKey}
+                onChange={(e) => setBindingForm((p) => ({ ...p, routingKey: e.target.value }))}
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+              />
+              <select
+                value={bindingForm.destinationType}
+                onChange={(e) => setBindingForm((p) => ({ ...p, destinationType: e.target.value as 'QUEUE' | 'EXCHANGE' }))}
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white"
+              >
+                <option value="QUEUE">QUEUE</option>
+                <option value="EXCHANGE">EXCHANGE</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleDeleteBinding}
+                disabled={isAnyActionInProgress || !bindingForm.exchange.trim() || !bindingForm.destination.trim()}
+                className="px-3 py-1.5 bg-slate-800 hover:bg-rose-900/60 border border-rose-500/30 text-rose-300 text-xs font-semibold rounded-lg"
+              >
+                Eliminar Binding
+              </button>
+              <button
+                type="submit"
+                disabled={isAnyActionInProgress || !bindingForm.exchange.trim() || !bindingForm.destination.trim()}
+                className="px-4 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg"
+              >
+                Crear Binding
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {/* ─── Publicación de Prueba y Auditoría DLQ ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Send className="w-5 h-5 text-emerald-400" /> Publicación de Prueba AMQP / Test DLQ
+            </h3>
+            <button
+              type="button"
+              onClick={loadDlqSimulationPreset}
+              className="text-xs px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 rounded-lg"
+            >
+              Cargar Simulación DLQ
+            </button>
+          </div>
+          <form onSubmit={handleTestPublish} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={publishExchange}
+                onChange={(e) => setPublishExchange(e.target.value)}
+                placeholder="Exchange"
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+              />
+              <input
+                type="text"
+                value={publishRoutingKey}
+                onChange={(e) => setPublishRoutingKey(e.target.value)}
+                placeholder="Routing Key"
+                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono"
+              />
+            </div>
+            <textarea
+              rows={5}
+              value={publishPayloadJson}
+              onChange={(e) => setPublishPayloadJson(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-emerald-300 font-mono"
+            />
+            <button
+              type="submit"
+              disabled={isAnyActionInProgress}
+              className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg"
+            >
+              Publicar Evento JSON
+            </button>
+          </form>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-rose-400" /> Registro de Mensajes en DLQ (BD)
+            </h3>
+            <button
+              type="button"
+              onClick={fetchDlqEvents}
+              disabled={loadingDlq}
+              className="text-xs px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingDlq ? 'animate-spin' : ''}`} /> Actualizar
+            </button>
+          </div>
+          {dlqEvents.length === 0 ? (
+            <p className="text-xs text-slate-500 py-8 text-center">
+              Sin mensajes rechazados hacia DLQ registrados aún. Usa &quot;Cargar Simulación DLQ&quot; para probar el flujo completo.
+            </p>
+          ) : (
+            <div className="max-h-64 overflow-y-auto space-y-2">
+              {dlqEvents.map((ev) => (
+                <div key={ev.id} className="p-3 bg-slate-950 border border-rose-500/20 rounded-lg text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-rose-400 font-semibold">{ev.dlqName}</span>
+                    <span className="text-slate-500">{ev.createdAt ? new Date(ev.createdAt).toLocaleString('es-CL') : ''}</span>
+                  </div>
+                  <p className="text-slate-300">{ev.reason}</p>
+                  <p className="font-mono text-[11px] text-slate-500 truncate">Cola origen: {ev.queueName} | EventId: {ev.eventId || 'N/A'}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ─── Modal de Confirmación para Acciones Destructivas ─── */}

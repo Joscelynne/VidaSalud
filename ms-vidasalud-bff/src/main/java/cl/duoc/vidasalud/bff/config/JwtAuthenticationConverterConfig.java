@@ -32,11 +32,13 @@ public class JwtAuthenticationConverterConfig {
                     authorities.addAll(defaultAuthorities);
                 }
 
-                // 2. Extraer claim 'roles' de Azure AD y convertir a ROLE_<RoleName>
+                // 2. Extraer claim 'roles' de Azure AD y normalizar a ROLE_<RoleName>
                 List<String> roles = jwt.getClaimAsStringList("roles");
                 if (roles != null) {
                     for (String role : roles) {
-                        authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
+                        if (role != null && !role.isBlank()) {
+                            authorities.add(new SimpleGrantedAuthority("ROLE_" + normalizeRole(role)));
+                        }
                     }
                 }
 
@@ -50,6 +52,15 @@ public class JwtAuthenticationConverterConfig {
                 }
 
                 return new JwtAuthenticationToken(jwt, authorities, principalClaimName);
+            }
+
+            private String normalizeRole(String rawRole) {
+                String trimmed = rawRole.trim();
+                if ("admin".equalsIgnoreCase(trimmed)) return "Admin";
+                if ("recepcionista".equalsIgnoreCase(trimmed)) return "Recepcionista";
+                if ("paciente".equalsIgnoreCase(trimmed)) return "Paciente";
+                if ("auditor".equalsIgnoreCase(trimmed)) return "Auditor";
+                return trimmed;
             }
         };
     }

@@ -4,25 +4,34 @@ import { AdminDashboard } from '../components/AdminDashboard';
 import { RecepcionistaDashboard } from '../components/RecepcionistaDashboard';
 import { PacienteDashboard } from '../components/PacienteDashboard';
 import { AuditorDashboard } from '../components/AuditorDashboard';
+import { ShieldAlert } from 'lucide-react';
 
 export const DashboardPage: React.FC = () => {
   const { roles } = useRoles();
 
-  // Si tiene rol Admin, mostrar AdminDashboard
   if (roles.includes('Admin')) {
     return <AdminDashboard />;
   }
 
-  // Si tiene rol Recepcionista, mostrar RecepcionistaDashboard
   if (roles.includes('Recepcionista')) {
     return <RecepcionistaDashboard />;
   }
 
-  // Si tiene rol Auditor, mostrar AuditorDashboard
   if (roles.includes('Auditor')) {
     return <AuditorDashboard />;
   }
 
-  // Si tiene rol Paciente o por defecto
-  return <PacienteDashboard />;
+  if (roles.includes('Paciente')) {
+    return <PacienteDashboard />;
+  }
+
+  return (
+    <div className="bg-slate-900 border border-amber-500/40 rounded-xl p-8 text-center space-y-3 max-w-lg mx-auto mt-10">
+      <ShieldAlert className="w-10 h-10 text-amber-400 mx-auto" />
+      <h2 className="text-lg font-bold text-white">Sin rol asignado en Microsoft Entra ID</h2>
+      <p className="text-sm text-slate-400">
+        Tu cuenta autenticó correctamente, pero no posee App Roles asignados (`Admin`, `Recepcionista`, `Paciente` o `Auditor`). Solicita acceso al administrador del tenant.
+      </p>
+    </div>
+  );
 };

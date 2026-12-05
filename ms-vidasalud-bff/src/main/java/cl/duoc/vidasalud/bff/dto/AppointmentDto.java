@@ -18,4 +18,10 @@ public class AppointmentDto {
     private String status;
     private String roomNumber;
     private String notes;
+    private String patientSub;
+
+    public AppointmentDto(String id, String patientName, String doctorName, String specialty,
+                          String dateTime, String status, String roomNumber, String notes) {
+        this(id, patientName, doctorName, specialty, dateTime, status, roomNumber, notes, null);
+    }
 }

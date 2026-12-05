@@ -68,6 +68,26 @@ export const kafkaService = {
   },
 
   /**
+   * Detiene los consumidores embebidos de un grupo (transición a estado EMPTY para permitir reset).
+   */
+  async pauseConsumerGroup(groupId: string): Promise<KafkaOperationResponse> {
+    const response = await api.post<KafkaOperationResponse>(
+      `/api/admin/kafka/consumer-groups/${encodeURIComponent(groupId)}/pause`
+    );
+    return response.data;
+  },
+
+  /**
+   * Reanuda los consumidores embebidos de un grupo.
+   */
+  async resumeConsumerGroup(groupId: string): Promise<KafkaOperationResponse> {
+    const response = await api.post<KafkaOperationResponse>(
+      `/api/admin/kafka/consumer-groups/${encodeURIComponent(groupId)}/resume`
+    );
+    return response.data;
+  },
+
+  /**
    * Reinicia offsets de un consumer group detenido hacia el inicio o final del log.
    */
   async resetConsumerGroupOffsets(

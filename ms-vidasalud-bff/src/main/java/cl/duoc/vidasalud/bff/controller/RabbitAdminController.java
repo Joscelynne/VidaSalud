@@ -1,16 +1,19 @@
 package cl.duoc.vidasalud.bff.controller;
 
 import cl.duoc.vidasalud.bff.dto.amqp.*;
+import cl.duoc.vidasalud.bff.service.DlqAuditService;
 import cl.duoc.vidasalud.bff.service.RabbitAdminService;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -21,10 +24,16 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/admin/amqp")
 @PreAuthorize("hasRole('Admin')")
-@RequiredArgsConstructor
 public class RabbitAdminController {
 
     private final RabbitAdminService rabbitAdminService;
+    private final ObjectProvider<DlqAuditService> dlqAuditServiceProvider;
+
+    public RabbitAdminController(RabbitAdminService rabbitAdminService,
+                                 ObjectProvider<DlqAuditService> dlqAuditServiceProvider) {
+        this.rabbitAdminService = rabbitAdminService;
+        this.dlqAuditServiceProvider = dlqAuditServiceProvider;
+    }
 
     /**
      * Declara una nueva cola en RabbitMQ con soporte de DLQ y TTL.
@@ -98,7 +107,11 @@ public class RabbitAdminController {
     /** Deletes an exchange from RabbitMQ. */
     @DeleteMapping("/exchanges/{name}")
     public ResponseEntity<AmqpOperationResponse> deleteExchange(@PathVariable String name) {
-        rabbitAdminService.deleteExchange(name);
+        boolean deleted = rabbitAdminService.deleteExchange(name);
+        if (!deleted) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "El exchange '" + name + "' no existe en el broker RabbitMQ");
+        }
         AmqpOperationResponse response = AmqpOperationResponse.builder()
                 .timestamp(Instant.now().toString())
                 .status("DELETED")
@@ -161,5 +174,15 @@ public class RabbitAdminController {
                 ))
                 .build();
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Lista los mensajes rechazados hacia colas Dead Letter (DLQ) registrados en BD.
+     */
+    @GetMapping("/dlq-events")
+    @PreAuthorize("hasAnyRole('Admin', 'Auditor')")
+    public ResponseEntity<List<DlqEventDto>> getDlqEvents() {
+        DlqAuditService dlqService = dlqAuditServiceProvider.getIfAvailable();
+        return ResponseEntity.ok(dlqService != null ? dlqService.findRecent() : List.of());
     }
 }
