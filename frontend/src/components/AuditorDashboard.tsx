@@ -10,18 +10,27 @@ export const AuditorDashboard: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
-    setErrorStatus(null);
+    let active = true;
     auditService
       .getAuditLogs()
-      .then((data) => setLogs(data))
+      .then((data) => {
+        if (!active) return;
+        setLogs(data);
+        setErrorStatus(null);
+      })
       .catch((err) => {
+        if (!active) return;
         const status = err.response?.status || 500;
         const msg = err.response?.data?.message || err.message || 'Error al obtener registros de auditoría desde BFF.';
         setErrorStatus(status);
         setErrorMessage(msg);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

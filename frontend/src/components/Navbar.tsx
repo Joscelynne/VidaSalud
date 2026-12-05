@@ -31,9 +31,20 @@ export const Navbar: React.FC = () => {
 
   // Poll on mount + interval
   useEffect(() => {
-    fetchNotifications();
+    let active = true;
+    notificationService
+      .getNotifications()
+      .then((data) => {
+        if (!active) return;
+        setNotifError(null);
+        setNotifications(data);
+      })
+      .catch(() => {
+        if (active) setNotifError('No se pudieron cargar las notificaciones.');
+      });
     intervalRef.current = window.setInterval(fetchNotifications, POLL_INTERVAL_MS);
     return () => {
+      active = false;
       if (intervalRef.current !== null) clearInterval(intervalRef.current);
     };
   }, [fetchNotifications]);

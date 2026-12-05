@@ -28,7 +28,27 @@ export const RecepcionistaDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchAppointments();
+    let active = true;
+    appointmentService
+      .getAppointments()
+      .then((data) => {
+        if (!active) return;
+        setAppointments(data);
+        setErrorStatus(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const status = err.response?.status || 500;
+        const msg = err.response?.data?.message || err.message || 'Error al obtener pacientes en espera desde BFF.';
+        setErrorStatus(status);
+        setErrorMessage(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleConfirm = async (id: string) => {

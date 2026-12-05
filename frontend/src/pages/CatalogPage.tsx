@@ -10,18 +10,27 @@ export const CatalogPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
-    setErrorStatus(null);
+    let active = true;
     catalogService
       .getSpecialties()
-      .then((data) => setSpecialties(data))
+      .then((data) => {
+        if (!active) return;
+        setSpecialties(data);
+        setErrorStatus(null);
+      })
       .catch((err) => {
+        if (!active) return;
         const status = err.response?.status || 500;
         const msg = err.response?.data?.message || err.message || 'Error al cargar el catálogo de especialidades desde el BFF.';
         setErrorStatus(status);
         setErrorMessage(msg);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

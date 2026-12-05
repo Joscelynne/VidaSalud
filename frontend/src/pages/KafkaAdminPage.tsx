@@ -82,8 +82,25 @@ export const KafkaAdminPage: React.FC = () => {
   };
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let active = true;
+    Promise.all([kafkaService.listTopics(), kafkaService.listConsumerGroups()])
+      .then(([topicsData, groupsData]) => {
+        if (!active) return;
+        setTopics(topicsData);
+        setConsumerGroups(groupsData);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(extractKafkaError(err, 'Error al consultar clúster Kafka'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleCreateTopic = async (e: React.FormEvent) => {
     e.preventDefault();

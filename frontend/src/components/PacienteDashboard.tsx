@@ -30,7 +30,28 @@ export const PacienteDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchAppointments();
+    let active = true;
+    appointmentService
+      .getAppointments()
+      .then((data) => {
+        if (!active) return;
+        setAppointments(data);
+        setErrorStatus(null);
+        setErrorMessage(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const status = err.response?.status || 500;
+        const msg = err.response?.data?.message || err.message || 'Error al conectar con el servidor BFF.';
+        setErrorStatus(status);
+        setErrorMessage(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [user]);
 
   return (

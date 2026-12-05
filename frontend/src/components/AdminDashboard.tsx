@@ -14,25 +14,32 @@ export const AdminDashboard: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
-    setErrorStatus(null);
+    let active = true;
     Promise.all([
       reportService.getKPIs(),
       reportService.getSpecialtyReport().catch(() => []),
       auditService.getAuditLogs().catch(() => []),
     ])
       .then(([kpiData, specData, auditData]) => {
+        if (!active) return;
         setKpis(kpiData);
         setSpecialties(specData.slice(0, 5));
         setRecentLogs(auditData.slice(0, 4));
+        setErrorStatus(null);
       })
       .catch((err) => {
+        if (!active) return;
         const status = err.response?.status || 500;
         const msg = err.response?.data?.message || err.message || 'Error al obtener KPIs de administración desde BFF.';
         setErrorStatus(status);
         setErrorMessage(msg);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

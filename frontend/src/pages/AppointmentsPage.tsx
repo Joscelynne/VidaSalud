@@ -67,23 +67,28 @@ export const AppointmentsPage: React.FC = () => {
   const canSchedule = roles.some((r) => ['Admin', 'Recepcionista', 'Paciente'].includes(r));
   const canConfirm = roles.some((r) => ['Admin', 'Recepcionista'].includes(r));
 
-  const loadAppointments = () => {
-    setLoading(true);
-    setErrorStatus(null);
+  useEffect(() => {
+    let active = true;
     appointmentService
       .getAppointments()
-      .then((data) => setAppointments(data))
+      .then((data) => {
+        if (!active) return;
+        setAppointments(data);
+        setErrorStatus(null);
+      })
       .catch((err) => {
+        if (!active) return;
         const status = err.response?.status || 500;
         const msg = err.response?.data?.message || err.message || 'Error al cargar las atenciones desde el BFF.';
         setErrorStatus(status);
         setErrorMessage(msg);
       })
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    loadAppointments();
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // ── Confirm ─────────────────────────────────────────────────────────────────

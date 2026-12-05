@@ -1,11 +1,10 @@
-import React, { createContext, useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { InteractionRequiredAuthError } from '@azure/msal-browser';
 import { useMsal, useIsAuthenticated } from '@azure/msal-react';
-import type { AuthContextType, UserProfile, UserRole } from '../types/auth.types';
+import type { UserProfile, UserRole } from '../types/auth.types';
 import { loginRequest, tokenRequest } from '../auth/authConfig';
 import { extractUserProfileFromJwt } from '../utils/jwt';
-
-export const AuthContext = createContext<AuthContextType | undefined>(undefined);
+import { AuthContext } from './authContextInstance';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { instance, accounts, inProgress } = useMsal();
